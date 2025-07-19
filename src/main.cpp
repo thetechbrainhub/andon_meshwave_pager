@@ -2,11 +2,12 @@
  * Andon System with MCP23017 I2C GPIO Expander
  * Platform: XIAO ESP32S3
  * 
- * Copyright (c) 2025 [Dein Name/Firmenname]. All rights reserved.
+ * Copyright (c) 2025 Christian Zeh. All rights reserved.
+ * Contact: thetechbrainhub@gmail.com
  * 
  * PROPRIETARY AND CONFIDENTIAL
  * 
- * This software is the proprietary information of [Dein Name/Firmenname].
+ * This software is the proprietary information of Christian Zeh.
  * Use, disclosure, reproduction, or distribution of this software, in whole
  * or in part, is strictly prohibited without the prior written consent of
  * the copyright owner.
@@ -22,7 +23,7 @@
  * is a violation of applicable laws and may result in severe civil and
  * criminal penalties.
  * 
- * For licensing inquiries, contact: [deine@email.com]
+ * For licensing inquiries, contact: thetechbrainhub@gmail.com
  * 
  * DESCRIPTION:
  * Industrial Andon system with 5 buttons and LEDs for production monitoring.
@@ -354,18 +355,8 @@ void setupBLE() {
     String deviceName = getUniqueDeviceName();
     Serial.printf("BLE device name: %s\n", deviceName.c_str());
     
-    // Power optimization: Reduce CPU frequency to save power
-    setCpuFrequencyMhz(80);  // Reduce from 240MHz to 80MHz
-    Serial.println("CPU frequency reduced to 80MHz for power optimization");
-    
-    // Initialize BLE with power optimizations
+    // Initialize BLE with unique device name
     BLEDevice::init(deviceName.c_str());
-    
-    // BLE Power optimization: Set lower transmission power
-    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, ESP_PWR_LVL_N12);  // -12dBm instead of +9dBm
-    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_CONN_HDL0, ESP_PWR_LVL_N12);
-    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_CONN_HDL1, ESP_PWR_LVL_N12);
-    Serial.println("BLE transmission power reduced for power optimization");
     
     // Set security callbacks
     BLEDevice::setSecurityCallbacks(new MySecurity());
@@ -399,18 +390,17 @@ void setupBLE() {
     // Start service
     pService->start();
     
-    // Configure advertising optimally for power efficiency and iOS compatibility
+    // Configure advertising optimally for iOS compatibility
     BLEAdvertising *pAdvertising = BLEDevice::getAdvertising();
     pAdvertising->addServiceUUID(SERVICE_UUID);
     pAdvertising->setScanResponse(true);
     pAdvertising->setMinPreferred(0x06);  // iOS requirement
     
-    // Power optimization: Reduce advertising power and interval for better power consumption
-    pAdvertising->setMinPreferred(0x20);  // Slower advertising interval (saves power)
+    // Better iOS compatibility
+    pAdvertising->setMinPreferred(0x00);  // Allows faster connections on Android
     
-    // Reduce BLE advertising power (was ESP_PWR_LVL_P9, now much lower)
-    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, ESP_PWR_LVL_N12);
-    Serial.println("BLE advertising power optimized for power efficiency");
+    // Start advertising with higher power
+    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, ESP_PWR_LVL_P9);
     
     // Configure BLE security
     esp_ble_auth_req_t auth_req = ESP_LE_AUTH_REQ_SC_MITM_BOND;
@@ -439,32 +429,33 @@ void setupBLE() {
 void setup() {
     // Initialize serial interfaces immediately for debugging
     Serial.begin(115200);
-    while (!Serial) {
+    // CRITICAL FIX: Don't wait forever for Serial Monitor
+    // USB chargers don't have Serial Monitor -> would hang forever
+    unsigned long serialTimeout = millis() + 2000; // 2 second timeout
+    while (!Serial && millis() < serialTimeout) {
         delay(10);
     }
     
-    Serial.println("=== Andon System mit MCP23017 ===");
+    Serial.println("=== Andon System with MCP23017 ===");
     Serial.println("5 Buttons: Green, Orange, Red (ESP32S3) + Blue, White (MCP23017)");
     
-    // I2C Bus mit benutzerdefinierten Pins initialisieren (wie im Test-Code)
+    // Initialize I2C Bus with custom pins (like in test code)
     Wire.begin(SDA_PIN, SCL_PIN);
-    Serial.printf("I2C initialisiert: SDA=GPIO%d, SCL=GPIO%d\n", SDA_PIN, SCL_PIN);
+    Serial.printf("I2C initialized: SDA=GPIO%d, SCL=GPIO%d\n", SDA_PIN, SCL_PIN);
     
-    // Kurze Verzögerung für I2C-Stabilisierung
+    // Short delay for I2C stabilization
     delay(100);
     
-    // Initialize MCP23017 DIREKT (ohne Scanner - der stört!)
-    Serial.println("Versuche MCP23017 zu initialisieren...");
+    // Initialize MCP23017 DIRECTLY (without scanner - it interferes!)
+    Serial.println("Attempting to initialize MCP23017...");
     if (!mcp.begin_I2C(0x20)) {
-        Serial.println("❌ FEHLER: MCP23017 Initialisierung fehlgeschlagen!");
-        Serial.println("⚠️ Starte ohne MCP23017 - nur ESP32S3 Buttons aktiv");
+        Serial.println("❌ ERROR: MCP23017 initialization failed!");
+        Serial.println("⚠️ Starting without MCP23017 - only ESP32S3 buttons active");
         delay(3000);
         goto skip_mcp_init;
     }
     
-    Serial.println("✅ MCP23017 erfolgreich initialisiert!");
-    
-    Serial.println("✅ MCP23017 erfolgreich initialisiert!");
+    Serial.println("✅ MCP23017 successfully initialized!");
     
 skip_mcp_init:
     
@@ -481,7 +472,7 @@ skip_mcp_init:
             // ESP32S3 pins
             pinMode(buttons[i].btnPin, INPUT_PULLUP);      // Pullup activated
             pinMode(buttons[i].ledPin, OUTPUT);            // LED as output
-            digitalWrite(buttons[i].ledPin, LOW);          // Turn off LED (LOW = OFF) - GLEICHE Logik wie MCP!
+            digitalWrite(buttons[i].ledPin, LOW);          // Turn off LED (LOW = OFF) - SAME logic as MCP!
             Serial.printf("ESP32S3 %s: Button=GPIO%d, LED=GPIO%d\n", 
                          buttons[i].name, buttons[i].btnPin, buttons[i].ledPin);
         }
@@ -507,7 +498,7 @@ skip_mcp_init:
     Serial.printf("Current press duration for reset: %d ms (applies to all 5 buttons)\n", pressDuration);
     Serial.println("Button mapping:");
     Serial.println("P1=Green, P2=Orange, P3=Red, P4=Blue, P5=White");
-    Serial.println("⚠️  GPIO3 (Green Button) ist JTAG Pin - wie gewünscht!");
+    Serial.println("⚠️  GPIO3 (Green Button) is JTAG Pin - as intended!");
     
     // No startup messages on SerialExt, as it should only output button states
 }
@@ -522,11 +513,9 @@ void loop() {
     }
     
     // Button logic for all 5 buttons (ESP32S3 + MCP23017)
-    // Power optimization: Reduce I2C load by polling every 50ms instead of 25ms during high load
+    // Reduce I2C load: Only poll every 25ms instead of 10ms
     static unsigned long lastButtonCheck = 0;
-    unsigned long buttonCheckInterval = deviceConnected ? 50 : 25;  // Slower when BLE active
-    
-    if (now - lastButtonCheck < buttonCheckInterval) {
+    if (now - lastButtonCheck < 25) {
         return; // Too early for next poll
     }
     lastButtonCheck = now;
@@ -587,7 +576,7 @@ void loop() {
     
     // BLE management: If connected, regularly update the current value
     static unsigned long lastBleUpdate = 0;
-    if (deviceConnected && (now - lastBleUpdate > 5000)) {  // Reduced from 2s to 5s to save power
+    if (deviceConnected && (now - lastBleUpdate > 2000)) {
         char buffer[16];
         sprintf(buffer, "%d", pressDuration);
         pressDurationCharacteristic->setValue(buffer);
@@ -595,14 +584,6 @@ void loop() {
         lastBleUpdate = now;
     }
     
-    // Power optimization: Adaptive delay based on system state
-    if (deviceConnected) {
-        delay(50);  // Slower loop when BLE active (more power hungry)
-    } else {
-        delay(25);  // Normal speed when BLE idle
-    }
+    // Longer pause to reduce I2C bus load
+    delay(25);
 }
-
-/*
- * WIRING DOCUMENTATION REMOVED - SEE HEADER COMMENT ABOVE
- */
