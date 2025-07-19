@@ -1,12 +1,12 @@
 /*
  * Andon System with MCP23017 I2C GPIO Expander
- * Platform: XIAO ESP32S3 & Wio SX1262 Kit
+ * Platform: XIAO ESP32S3
  * 
- * Copyright (c) 2025 Christian Zeh. All rights reserved.
+ * Copyright (c) 2025 [Dein Name/Firmenname]. All rights reserved.
  * 
  * PROPRIETARY AND CONFIDENTIAL
  * 
- * This software is the proprietary information of Christian Zeh.
+ * This software is the proprietary information of [Dein Name/Firmenname].
  * Use, disclosure, reproduction, or distribution of this software, in whole
  * or in part, is strictly prohibited without the prior written consent of
  * the copyright owner.
@@ -22,7 +22,7 @@
  * is a violation of applicable laws and may result in severe civil and
  * criminal penalties.
  * 
- * For licensing inquiries, contact: thetechbrainhub@gmail.com
+ * For licensing inquiries, contact: [deine@email.com]
  * 
  * DESCRIPTION:
  * Industrial Andon system with 5 buttons and LEDs for production monitoring.
@@ -354,8 +354,18 @@ void setupBLE() {
     String deviceName = getUniqueDeviceName();
     Serial.printf("BLE device name: %s\n", deviceName.c_str());
     
-    // Initialize BLE with unique device name
+    // Power optimization: Reduce CPU frequency to save power
+    setCpuFrequencyMhz(80);  // Reduce from 240MHz to 80MHz
+    Serial.println("CPU frequency reduced to 80MHz for power optimization");
+    
+    // Initialize BLE with power optimizations
     BLEDevice::init(deviceName.c_str());
+    
+    // BLE Power optimization: Set lower transmission power
+    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, ESP_PWR_LVL_N12);  // -12dBm instead of +9dBm
+    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_CONN_HDL0, ESP_PWR_LVL_N12);
+    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_CONN_HDL1, ESP_PWR_LVL_N12);
+    Serial.println("BLE transmission power reduced for power optimization");
     
     // Set security callbacks
     BLEDevice::setSecurityCallbacks(new MySecurity());
@@ -389,17 +399,18 @@ void setupBLE() {
     // Start service
     pService->start();
     
-    // Configure advertising optimally for iOS compatibility
+    // Configure advertising optimally for power efficiency and iOS compatibility
     BLEAdvertising *pAdvertising = BLEDevice::getAdvertising();
     pAdvertising->addServiceUUID(SERVICE_UUID);
     pAdvertising->setScanResponse(true);
     pAdvertising->setMinPreferred(0x06);  // iOS requirement
     
-    // Better iOS compatibility
-    pAdvertising->setMinPreferred(0x00);  // Allows faster connections on Android
+    // Power optimization: Reduce advertising power and interval for better power consumption
+    pAdvertising->setMinPreferred(0x20);  // Slower advertising interval (saves power)
     
-    // Start advertising with higher power
-    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, ESP_PWR_LVL_P9);
+    // Reduce BLE advertising power (was ESP_PWR_LVL_P9, now much lower)
+    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, ESP_PWR_LVL_N12);
+    Serial.println("BLE advertising power optimized for power efficiency");
     
     // Configure BLE security
     esp_ble_auth_req_t auth_req = ESP_LE_AUTH_REQ_SC_MITM_BOND;
@@ -511,9 +522,11 @@ void loop() {
     }
     
     // Button logic for all 5 buttons (ESP32S3 + MCP23017)
-    // Reduce I2C load: Only poll every 25ms instead of 10ms
+    // Power optimization: Reduce I2C load by polling every 50ms instead of 25ms during high load
     static unsigned long lastButtonCheck = 0;
-    if (now - lastButtonCheck < 25) {
+    unsigned long buttonCheckInterval = deviceConnected ? 50 : 25;  // Slower when BLE active
+    
+    if (now - lastButtonCheck < buttonCheckInterval) {
         return; // Too early for next poll
     }
     lastButtonCheck = now;
@@ -574,7 +587,7 @@ void loop() {
     
     // BLE management: If connected, regularly update the current value
     static unsigned long lastBleUpdate = 0;
-    if (deviceConnected && (now - lastBleUpdate > 2000)) {
+    if (deviceConnected && (now - lastBleUpdate > 5000)) {  // Reduced from 2s to 5s to save power
         char buffer[16];
         sprintf(buffer, "%d", pressDuration);
         pressDurationCharacteristic->setValue(buffer);
@@ -582,6 +595,14 @@ void loop() {
         lastBleUpdate = now;
     }
     
-    // Longer pause to reduce I2C bus load
-    delay(25);
+    // Power optimization: Adaptive delay based on system state
+    if (deviceConnected) {
+        delay(50);  // Slower loop when BLE active (more power hungry)
+    } else {
+        delay(25);  // Normal speed when BLE idle
+    }
 }
+
+/*
+ * WIRING DOCUMENTATION REMOVED - SEE HEADER COMMENT ABOVE
+ */
