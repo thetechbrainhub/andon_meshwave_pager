@@ -1,5 +1,5 @@
 /*
- * Andon System with MCP23017 I2C GPIO Expander
+ * Andon System with MCP23017 I2C GPIO Expander + Triple-Press Override
  * Platform: XIAO ESP32S3
  * 
  * Copyright (c) 2025 Christian Zeh. All rights reserved.
@@ -28,14 +28,25 @@
  * DESCRIPTION:
  * Industrial Andon system with 5 buttons and LEDs for production monitoring.
  * 3 buttons/LEDs connected directly to ESP32S3, 2 additional via MCP23017 I2C expander.
- * Features BLE configuration, serial JSON output, and configurable press duration.
+ * Features BLE configuration, serial JSON output, configurable press duration, and
+ * triple-press override for manual OFF switching after power failures.
  * 
  * FUNCTIONALITY:
  * - Short press (< pressDuration): Turn OFF (problem solved)
  * - Long press (> pressDuration): Turn ON (activate alarm)
+ * - Triple-press override: 3 quick presses (each <300ms, max 500ms apart) force OFF
  * - BLE configuration: Set pressDuration (1-30 seconds) for all buttons
  * - JSON output: {"P1":"ON"}, {"P2":"OFF"}, etc. via serial interface
  * - Debouncing: 50ms for all buttons to prevent contact bounce
+ * 
+ * TRIPLE-PRESS OVERRIDE:
+ * - 3 presses within 2 seconds total
+ * - Each press must be < 300ms duration
+ * - Max 500ms pause between presses
+ * - Forces button state to OFF immediately
+ * - Confirmation: 3x LED blink (150ms on/off)
+ * - Applies to all 5 buttons individually
+ * - Counter resets on timeout, long press, or long pause
  * 
  * HARDWARE WIRING:
  * 
@@ -124,6 +135,12 @@
 // PIN for BLE authentication
 #define BLE_PIN "123456"  // 6-digit PIN code
 
+// Triple-press parameters
+#define TRIPLE_PRESS_MAX_DURATION 300      // Max duration per press (ms)
+#define TRIPLE_PRESS_MAX_PAUSE 500         // Max pause between presses (ms)
+#define TRIPLE_PRESS_TOTAL_TIMEOUT 2000    // Total timeout for sequence (ms)
+#define TRIPLE_PRESS_BLINK_INTERVAL 150    // Blink interval for confirmation (ms)
+
 // Initialize second serial interface
 HardwareSerial SerialExt(1); // Use UART1
 
@@ -149,6 +166,14 @@ std::string receivedChars = "";
 unsigned long lastCharTime = 0;
 #define CHAR_TIMEOUT 2000 // 2 seconds timeout for automatic processing
 
+// Structure for triple-press detection
+struct TriplePressState {
+    uint8_t count;                    // Number of presses detected (0-3)
+    unsigned long firstPressTime;    // Time of first press in sequence
+    unsigned long lastReleaseTime;   // Time of last button release
+    bool isActive;                   // True if sequence is active
+};
+
 // Structure for buttons
 struct Button {
     uint8_t btnPin;
@@ -160,14 +185,15 @@ struct Button {
     bool isOn; // Stores the current state (ON or OFF)
     bool isMCP; // True if button/LED is on MCP23017
     const char* name; // Name for debugging
+    TriplePressState triplePress; // Triple-press state
 };
 
 Button buttons[] = {
-    {BTN1_PIN, LED1_PIN, false, false, 0, 0, false, false, "Green"},   // P1
-    {BTN2_PIN, LED2_PIN, false, false, 0, 0, false, false, "Orange"},  // P2
-    {BTN3_PIN, LED3_PIN, false, false, 0, 0, false, false, "Red"},     // P3
-    {MCP_BTN4_PIN, MCP_LED4_PIN, false, false, 0, 0, false, true, "Blue"},   // P4
-    {MCP_BTN5_PIN, MCP_LED5_PIN, false, false, 0, 0, false, true, "White"}   // P5
+    {BTN1_PIN, LED1_PIN, false, false, 0, 0, false, false, "Green", {0, 0, 0, false}},   // P1
+    {BTN2_PIN, LED2_PIN, false, false, 0, 0, false, false, "Orange", {0, 0, 0, false}},  // P2
+    {BTN3_PIN, LED3_PIN, false, false, 0, 0, false, false, "Red", {0, 0, 0, false}},     // P3
+    {MCP_BTN4_PIN, MCP_LED4_PIN, false, false, 0, 0, false, true, "Blue", {0, 0, 0, false}},   // P4
+    {MCP_BTN5_PIN, MCP_LED5_PIN, false, false, 0, 0, false, true, "White", {0, 0, 0, false}}   // P5
 };
 
 const int BUTTON_COUNT = sizeof(buttons) / sizeof(buttons[0]);
@@ -315,7 +341,7 @@ void sendState(int buttonIndex) {
     // JSON message: "ON" when LED ON, "OFF" when LED OFF (correct logic)
     const char* stateString = buttons[buttonIndex].isOn ? "ON" : "OFF";
     
-    // Send state information to SerialExt
+    // Send state information to SerialEXT
     SerialExt.printf("{\"P%d\":\"%s\"}\n", buttonIndex + 1, stateString);
     
     // Log the state change to the main Serial port for debugging
@@ -323,6 +349,119 @@ void sendState(int buttonIndex) {
                   buttons[buttonIndex].name, 
                   buttonIndex + 1, 
                   stateString);
+}
+
+// Function to blink LED for confirmation (blocking)
+void blinkLEDConfirmation(int buttonIndex) {
+    for (int i = 0; i < 3; i++) {
+        // Turn LED ON
+        if (buttons[buttonIndex].isMCP) {
+            mcp.digitalWrite(buttons[buttonIndex].ledPin, HIGH);
+        } else {
+            digitalWrite(buttons[buttonIndex].ledPin, HIGH);
+        }
+        delay(TRIPLE_PRESS_BLINK_INTERVAL);
+        
+        // Turn LED OFF
+        if (buttons[buttonIndex].isMCP) {
+            mcp.digitalWrite(buttons[buttonIndex].ledPin, LOW);
+        } else {
+            digitalWrite(buttons[buttonIndex].ledPin, LOW);
+        }
+        delay(TRIPLE_PRESS_BLINK_INTERVAL);
+    }
+    
+    // Restore original LED state
+    updateLED(buttonIndex);
+}
+
+// Function to reset triple-press state
+void resetTriplePressState(int buttonIndex, const char* reason = "") {
+    if (buttons[buttonIndex].triplePress.isActive) {
+        buttons[buttonIndex].triplePress.count = 0;
+        buttons[buttonIndex].triplePress.isActive = false;
+        buttons[buttonIndex].triplePress.firstPressTime = 0;
+        buttons[buttonIndex].triplePress.lastReleaseTime = 0;
+        
+        if (strlen(reason) > 0) {
+            Serial.printf("%s Button P%d: Triple-press reset (%s)\n", 
+                         buttons[buttonIndex].name, buttonIndex + 1, reason);
+        }
+    }
+}
+
+// Function to handle triple-press detection
+bool handleTriplePress(int buttonIndex, unsigned long now, bool justPressed, bool justReleased, unsigned long pressDurationActual) {
+    TriplePressState* tp = &buttons[buttonIndex].triplePress;
+    
+    // Check for timeout - reset if total time exceeded
+    if (tp->isActive && (now - tp->firstPressTime) > TRIPLE_PRESS_TOTAL_TIMEOUT) {
+        resetTriplePressState(buttonIndex, "timeout");
+        return false;
+    }
+    
+    // Handle button press
+    if (justPressed) {
+        if (!tp->isActive) {
+            // Start new sequence
+            tp->isActive = true;
+            tp->count = 1;
+            tp->firstPressTime = now;
+            Serial.printf("%s Button P%d: Triple-press attempt 1/3\n", 
+                         buttons[buttonIndex].name, buttonIndex + 1);
+        } else {
+            // Check pause between presses
+            if (tp->lastReleaseTime > 0 && (now - tp->lastReleaseTime) > TRIPLE_PRESS_MAX_PAUSE) {
+                resetTriplePressState(buttonIndex, "pause too long");
+                // Start new sequence
+                tp->isActive = true;
+                tp->count = 1;
+                tp->firstPressTime = now;
+                Serial.printf("%s Button P%d: Triple-press attempt 1/3\n", 
+                             buttons[buttonIndex].name, buttonIndex + 1);
+            } else {
+                // Continue sequence
+                tp->count++;
+                Serial.printf("%s Button P%d: Triple-press attempt %d/3\n", 
+                             buttons[buttonIndex].name, buttonIndex + 1, tp->count);
+            }
+        }
+    }
+    
+    // Handle button release
+    if (justReleased && tp->isActive) {
+        tp->lastReleaseTime = now;
+        
+        // Check if press was too long
+        if (pressDurationActual > TRIPLE_PRESS_MAX_DURATION) {
+            resetTriplePressState(buttonIndex, "press too long");
+            return false;
+        }
+        
+        // Check if we have 3 presses
+        if (tp->count >= 3) {
+            Serial.printf("%s Button P%d: Triple-press detected -> Force OFF\n", 
+                         buttons[buttonIndex].name, buttonIndex + 1);
+            
+            // Force OFF state
+            bool stateChanged = buttons[buttonIndex].isOn; // Only log if state actually changes
+            buttons[buttonIndex].isOn = false;
+            
+            // Update LED and send state
+            updateLED(buttonIndex);
+            sendState(buttonIndex);
+            
+            // Show confirmation blink
+            blinkLEDConfirmation(buttonIndex);
+            
+            // Reset triple-press state
+            resetTriplePressState(buttonIndex);
+            
+            return true; // Indicate that triple-press was handled
+        }
+    }
+    
+    return false; // No triple-press detected
 }
 
 // Function for initial LED blinking
@@ -436,8 +575,9 @@ void setup() {
         delay(10);
     }
     
-    Serial.println("=== Andon System with MCP23017 ===");
+    Serial.println("=== Andon System with MCP23017 + Triple-Press Override ===");
     Serial.println("5 Buttons: Green, Orange, Red (ESP32S3) + Blue, White (MCP23017)");
+    Serial.println("Triple-Press: 3 quick presses (<300ms each, <500ms apart) force OFF");
     
     // Initialize I2C Bus with custom pins (like in test code)
     Wire.begin(SDA_PIN, SCL_PIN);
@@ -477,6 +617,12 @@ skip_mcp_init:
                          buttons[i].name, buttons[i].btnPin, buttons[i].ledPin);
         }
         buttons[i].isOn = false; // Initial state is OFF
+        
+        // Initialize triple-press state
+        buttons[i].triplePress.count = 0;
+        buttons[i].triplePress.firstPressTime = 0;
+        buttons[i].triplePress.lastReleaseTime = 0;
+        buttons[i].triplePress.isActive = false;
     }
     
     // Blink all LEDs 3 times at startup
@@ -499,6 +645,7 @@ skip_mcp_init:
     Serial.println("Button mapping:");
     Serial.println("P1=Green, P2=Orange, P3=Red, P4=Blue, P5=White");
     Serial.println("⚠️  GPIO3 (Green Button) is JTAG Pin - as intended!");
+    Serial.println("Triple-Press Override: 3 quick presses force OFF with 3x LED blink confirmation");
     
     // No startup messages on SerialExt, as it should only output button states
 }
@@ -531,47 +678,70 @@ void loop() {
         if ((now - buttons[i].lastDebounceTime) > DEBOUNCE_DELAY) {
             // If the state is stable and has changed
             if (state != buttons[i].isPressed) {
+                bool justPressed = false;
+                bool justReleased = false;
+                
                 buttons[i].isPressed = state;
                 
                 // When the button is pressed
                 if (buttons[i].isPressed) {
                     buttons[i].pressTime = now;
+                    justPressed = true;
                     Serial.printf("%s Button P%d pressed\n", buttons[i].name, i + 1);
                 } else {
                     // When the button is released
+                    justReleased = true;
                     unsigned long pressDurationActual = now - buttons[i].pressTime;
                     
-                    bool stateChanged = false;
+                    // First check for triple-press
+                    bool triplePressed = handleTriplePress(i, now, justPressed, justReleased, pressDurationActual);
                     
-                    // If the button was pressed longer than the configured time, set state to ON
-                    if (pressDurationActual > pressDuration) {
-                        if (!buttons[i].isOn) {
-                            buttons[i].isOn = true; // Set state to ON (activate alarm)
-                            stateChanged = true;
-                            Serial.printf("%s Button P%d: LONG press (%lu ms) -> ON\n", 
-                                         buttons[i].name, i + 1, pressDurationActual);
+                    // If triple-press was handled, skip normal button logic
+                    if (!triplePressed) {
+                        bool stateChanged = false;
+                        
+                        // If the button was pressed longer than the configured time, set state to ON
+                        if (pressDurationActual > pressDuration) {
+                            if (!buttons[i].isOn) {
+                                buttons[i].isOn = true; // Set state to ON (activate alarm)
+                                stateChanged = true;
+                                Serial.printf("%s Button P%d: LONG press (%lu ms) -> ON\n", 
+                                             buttons[i].name, i + 1, pressDurationActual);
+                            }
+                        } else {
+                            // Button was pressed shorter than the configured time - set state to OFF
+                            if (buttons[i].isOn) {
+                                buttons[i].isOn = false; // Set state to OFF (problem solved)
+                                stateChanged = true;
+                                Serial.printf("%s Button P%d: SHORT press (%lu ms) -> OFF\n", 
+                                             buttons[i].name, i + 1, pressDurationActual);
+                            }
                         }
-                    } else {
-                        // Button was pressed shorter than the configured time - set state to OFF
-                        if (buttons[i].isOn) {
-                            buttons[i].isOn = false; // Set state to OFF (problem solved)
-                            stateChanged = true;
-                            Serial.printf("%s Button P%d: SHORT press (%lu ms) -> OFF\n", 
-                                         buttons[i].name, i + 1, pressDurationActual);
+                        
+                        // If the state has changed, update LED and send state
+                        if (stateChanged) {
+                            updateLED(i);
+                            sendState(i);
                         }
                     }
-                    
-                    // If the state has changed, update LED and send state
-                    if (stateChanged) {
-                        updateLED(i);
-                        sendState(i);
-                    }
+                }
+                
+                // Handle triple-press on button press (for counting)
+                if (justPressed) {
+                    handleTriplePress(i, now, justPressed, false, 0);
                 }
             }
         }
         
         // Save the last state of the button
         buttons[i].lastState = state;
+        
+        // Check for triple-press timeouts
+        if (buttons[i].triplePress.isActive) {
+            if ((now - buttons[i].triplePress.firstPressTime) > TRIPLE_PRESS_TOTAL_TIMEOUT) {
+                resetTriplePressState(i, "timeout");
+            }
+        }
     }
     
     // BLE management: If connected, regularly update the current value
