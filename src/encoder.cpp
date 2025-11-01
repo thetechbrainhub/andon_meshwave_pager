@@ -1,5 +1,6 @@
 #include "encoder.h"
 #include "messages.h"
+#include "display.h"
 #include <Adafruit_MCP23X17.h>
 
 // Forward declarations for functions in main.cpp
@@ -70,6 +71,7 @@ void handleRotaryEncoder() {
             Serial.println("⏰ Wakeup: Encoder activity detected");
             lastActivityTime = now;
             screenActive = true;
+            display.setPowerSave(0);  // Wake display from power save
             updateDisplay();
             encoderState.prevState = currentState;
         }
@@ -197,6 +199,7 @@ void handleEncoderButton() {
         Serial.println("⏰ Wakeup: Button press detected");
         lastActivityTime = now;
         screenActive = true;
+        display.setPowerSave(0);  // Wake display from power save
         updateDisplay();
         lastSW = sw;
         return;
