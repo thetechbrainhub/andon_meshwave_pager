@@ -352,6 +352,232 @@ Adjust buzzer duration if needed:
 
 ---
 
+## 🎮 Command Reference - Complete Cheat Sheet
+
+All commands are sent via UART1 (GPIO 43/44 @ 115200 baud) in JSON format. **No magic word is required for configuration commands.**
+
+### STATUS Command - View All Settings
+
+Retrieve all current configuration parameters:
+
+```json
+{"CMD":"STATUS"}
+```
+
+**Response**: Serial output showing all current settings
+```
+📋 Configuration Status:
+  buzzer_duration: 5000 ms
+  display_contrast: 128
+  screensaver_timeout: 60000 ms
+  magic_word: MW01
+```
+
+---
+
+### SET Commands - Configure Parameters
+
+#### 1. Set Buzzer Duration (in milliseconds)
+
+**Range**: 100 - 20000 ms  
+**Default**: 5000 ms
+
+```json
+{"CMD":"SET","KEY":"buzzer_duration","VALUE":8000}
+```
+
+**Examples**:
+```json
+{"CMD":"SET","KEY":"buzzer_duration","VALUE":3000}    // Short 3 second alarm
+{"CMD":"SET","KEY":"buzzer_duration","VALUE":10000}   // Long 10 second alarm
+{"CMD":"SET","KEY":"buzzer_duration","VALUE":5000}    // Default
+```
+
+**Feedback**: Modal dialog shows "OK | Buzzer Duration | 8000 ms"
+
+---
+
+#### 2. Set Display Contrast (0-255)
+
+**Range**: 0 (darkest) - 255 (brightest)  
+**Default**: 128 (medium)
+
+```json
+{"CMD":"SET","KEY":"display_contrast","VALUE":200}
+```
+
+**Examples**:
+```json
+{"CMD":"SET","KEY":"display_contrast","VALUE":100}    // Dim for dark environments
+{"CMD":"SET","KEY":"display_contrast","VALUE":200}    // Bright for high-light areas
+{"CMD":"SET","KEY":"display_contrast","VALUE":255}    // Maximum brightness
+{"CMD":"SET","KEY":"display_contrast","VALUE":128}    // Default
+```
+
+**Feedback**: Modal dialog shows "OK | Contrast | 200 (78%)"
+
+**Note**: Contrast persists immediately. Display updates in real-time.
+
+---
+
+#### 3. Set Screensaver Timeout (in milliseconds)
+
+**Range**: 5000 - 600000 ms (5 seconds - 10 minutes)  
+**Default**: 60000 ms (60 seconds)
+
+```json
+{"CMD":"SET","KEY":"screensaver_timeout","VALUE":120000}
+```
+
+**Examples**:
+```json
+{"CMD":"SET","KEY":"screensaver_timeout","VALUE":30000}     // 30 seconds (very active environment)
+{"CMD":"SET","KEY":"screensaver_timeout","VALUE":60000}     // 60 seconds (default)
+{"CMD":"SET","KEY":"screensaver_timeout","VALUE":300000}    // 5 minutes (less active use)
+{"CMD":"SET","KEY":"screensaver_timeout","VALUE":5000}      // 5 seconds (very sensitive)
+```
+
+**Feedback**: Modal dialog shows "OK | Screensaver | 120 sec"
+
+**Note**: Setting to longer duration reduces battery life. Setting very low may cause frequent wake-ups.
+
+---
+
+#### 4. Set Magic Word (2-7 characters)
+
+**Range**: 2-7 alphanumeric characters  
+**Default**: "MW01"  
+**Purpose**: Addresses the pager among multiple devices on shared UART
+
+```json
+{"CMD":"SET","KEY":"magic_word","VALUE":"FLT01"}
+```
+
+**Examples**:
+```json
+{"CMD":"SET","KEY":"magic_word","VALUE":"MW01"}       // Default multi-pager setup
+{"CMD":"SET","KEY":"magic_word","VALUE":"FORKLIFT1"}  // 8 chars - ERROR! Max 7
+{"CMD":"SET","KEY":"magic_word","VALUE":"OP7"}        // Short form (3 chars)
+{"CMD":"SET","KEY":"magic_word","VALUE":"MAINT"}      // Maintenance pager
+{"CMD":"SET","KEY":"magic_word","VALUE":"QC"}         // Quality control (too short - ERROR! Min 2)
+{"CMD":"SET","KEY":"magic_word","VALUE":"SUPPLY01"}   // Supply chain pager (8 chars - ERROR!)
+{"CMD":"SET","KEY":"magic_word","VALUE":"LG02"}       // Logistics pager (valid)
+```
+
+**Feedback**: Modal dialog shows "OK | Magic Word | FLT01"
+
+**Important**: Messages received without this prefix are rejected silently
+
+---
+
+### GET Commands - Retrieve Individual Settings
+
+Retrieve a single configuration parameter:
+
+```json
+{"CMD":"GET","KEY":"magic_word"}
+```
+
+**Response**: Modal dialog displays the current value
+
+**Examples**:
+```json
+{"CMD":"GET","KEY":"buzzer_duration"}       // Shows current alarm duration
+{"CMD":"GET","KEY":"display_contrast"}      // Shows current contrast level
+{"CMD":"GET","KEY":"screensaver_timeout"}   // Shows current timeout
+{"CMD":"GET","KEY":"magic_word"}            // Shows current magic word
+```
+
+---
+
+## 📤 Receiving Messages
+
+Messages are received via UART1 and must be prefixed with the magic word. The format is:
+
+```
+<MAGIC_WORD><MESSAGE_TEXT>
+```
+
+**Examples** (assuming magic_word = "MW01"):
+
+```
+MW01Material request: Bin 34, Type A, Qty 500
+MW01Quality Alert: Station 3 - Defect detected
+MW01Maintenance: Filter replacement due
+```
+
+**What happens**:
+1. Message is received and parsed
+2. Magic word is verified (message rejected if missing)
+3. Message is added to 50-message buffer
+4. Display wakes if in screensaver
+5. Buzzer alarm starts immediately (characteristic "Wup-Wup" pattern)
+6. Operator sees new message on display
+
+---
+
+## 🧪 Complete Command Examples
+
+### Scenario 1: First-Time Setup for Forklift Operator
+
+```json
+{"CMD":"STATUS"}                                          // Check defaults
+{"CMD":"SET","KEY":"magic_word","VALUE":"FLT01"}         // Set to Forklift 01
+{"CMD":"SET","KEY":"buzzer_duration","VALUE":6000}       // 6 second alarm
+{"CMD":"GET","KEY":"magic_word"}                         // Verify it was set
+```
+
+### Scenario 2: Configure for Noisy Warehouse
+
+```json
+{"CMD":"SET","KEY":"buzzer_duration","VALUE":12000}      // Longer alarm (12 sec)
+{"CMD":"SET","KEY":"display_contrast","VALUE":255}       // Max brightness
+{"CMD":"SET","KEY":"screensaver_timeout","VALUE":120000} // 2 minute timeout
+```
+
+### Scenario 3: Reconfigure Existing Pager
+
+```json
+{"CMD":"STATUS"}                                          // See current config
+{"CMD":"SET","KEY":"magic_word","VALUE":"MAINT02"}       // Move to maintenance team
+{"CMD":"SET","KEY":"display_contrast","VALUE":150}       // Adjust brightness
+```
+
+---
+
+## ⚡ Quick Reference Table
+
+| Command | Key | Value | Range | Example |
+|---------|-----|-------|-------|---------|
+| **SET** | `buzzer_duration` | milliseconds | 100-20000 | `{"CMD":"SET","KEY":"buzzer_duration","VALUE":8000}` |
+| **SET** | `display_contrast` | 0-255 | 0-255 | `{"CMD":"SET","KEY":"display_contrast","VALUE":200}` |
+| **SET** | `screensaver_timeout` | milliseconds | 5000-600000 | `{"CMD":"SET","KEY":"screensaver_timeout","VALUE":120000}` |
+| **SET** | `magic_word` | string | 2-7 chars | `{"CMD":"SET","KEY":"magic_word","VALUE":"FLT01"}` |
+| **GET** | `buzzer_duration` | (ignored) | - | `{"CMD":"GET","KEY":"buzzer_duration"}` |
+| **GET** | `display_contrast` | (ignored) | - | `{"CMD":"GET","KEY":"display_contrast"}` |
+| **GET** | `screensaver_timeout` | (ignored) | - | `{"CMD":"GET","KEY":"screensaver_timeout"}` |
+| **GET** | `magic_word` | (ignored) | - | `{"CMD":"GET","KEY":"magic_word"}` |
+| **STATUS** | (N/A) | (N/A) | - | `{"CMD":"STATUS"}` |
+
+---
+
+## 🚨 Error Handling
+
+If a command fails, a modal error dialog appears:
+
+| Error | Cause | Solution |
+|-------|-------|----------|
+| "ERROR \| Range: \| 100-20000ms" | `buzzer_duration` out of range | Use value between 100 and 20000 |
+| "ERROR \| Range: \| 0-255" | `display_contrast` out of range | Use value between 0 and 255 |
+| "ERROR \| Range: \| 5s-10min" | `screensaver_timeout` out of range | Use value between 5000 and 600000 ms |
+| "ERROR \| Length: \| 2-7 chars" | `magic_word` wrong length | Magic word must be 2-7 characters |
+| "ERROR \| JSON \| Invalid" | JSON parsing failed | Check JSON syntax (quotes, braces, commas) |
+| "ERROR \| Unknown \| [KEY_NAME]" | Invalid key name | Use one of: `buzzer_duration`, `display_contrast`, `screensaver_timeout`, `magic_word` |
+
+---
+
+
+
 ## 📖 Usage Guide
 
 **Viewing Messages**: Use the rotary encoder to rotate left/right to navigate between messages. Messages wrap around (after the last message, you cycle back to the first).
