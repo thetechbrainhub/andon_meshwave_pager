@@ -1,445 +1,401 @@
-# Andon System with MCP23017 I2C GPIO Expander
+# 📱 MeshWave Pager - Mobile Extension for Andon Mesh Vision
 
-## 📋 Overview
+**Intelligent Wearable Pager for Real-Time Production Notifications**
 
-The **Andon System** is an industrial production monitoring solution that provides real-time status feedback through color-coded buttons and LEDs. Originally developed for manufacturing environments, Andon systems help operators signal problems, request assistance, or indicate completion of tasks.
-
-This implementation uses the **XIAO ESP32S3** microcontroller with an **MCP23017 I2C GPIO expander** to provide **one monitoring station with 5 independent channels**, each with a button and LED indicator.
-
-### 🎯 Key Features
-
-- **5 Independent Channels**: Green, Orange, Red, Blue, White
-- **Dual Press Logic**: Short press (problem solved) vs Long press (activate alarm)
-- **Triple-Press Override**: Emergency manual OFF switching after power failures
-- **Wireless Configuration**: Bluetooth Low Energy (BLE) for parameter adjustment
-- **JSON Output**: Real-time status via serial interface for integration
-- **Expandable Design**: Uses I2C expander for additional inputs/outputs
-- **Industrial Grade**: Robust debouncing and error handling
-
-## 🏭 What is an Andon System?
-
-**Andon** (Japanese: アンドン) is a lean manufacturing tool that gives workers the ability to stop production when a problem occurs. The system typically uses visual signals (lights, displays) to communicate status across the production floor.
-
-### Common Use Cases:
-- **Quality Control**: Signal when defective products are detected
-- **Maintenance**: Request technical support for equipment issues
-- **Supply Chain**: Indicate material shortages or replenishment needs
-- **Process Control**: Show completion status of manufacturing steps
-- **Safety**: Alert supervisors to safety concerns
-
-## 🎮 How It Works
-
-### Button Logic
-Each channel has a **triple-function button**:
-
-| Press Type | Duration/Sequence | Action | LED State | JSON Output |
-|------------|------------------|--------|-----------|-------------|
-| **Short Press** | < 5 seconds | Problem Solved | OFF | `{"P1":"OFF"}` |
-| **Long Press** | > 5 seconds | Activate Alarm | ON | `{"P1":"ON"}` |
-| **Triple-Press** | 3 quick presses* | Emergency OFF | OFF + 3x Blink | `{"P1":"OFF"}` |
-
-*Triple-Press Requirements:
-- 3 presses within 2 seconds total
-- Each press < 300ms duration
-- Max 500ms pause between presses
-- Visual confirmation: 3x LED blink
-
-### Triple-Press Override Feature
-
-The **Triple-Press Override** is a safety feature designed for situations where the system state needs to be manually reset, particularly after power failures:
-
-#### Why Triple-Press?
-- **Power Failure Recovery**: If power fails while an alarm is ON, the system may not properly transmit the current state upon restart
-- **Manual Override**: Allows operators to force any channel to OFF state regardless of current status
-- **Accidental Activation Prevention**: Requires intentional sequence (3 quick presses) to avoid accidental triggering
-
-#### How It Works:
-1. **Detection**: System monitors for 3 consecutive button presses
-2. **Timing Validation**: Each press must be < 300ms with < 500ms gaps
-3. **Immediate Action**: Instantly sets channel to OFF state
-4. **JSON Transmission**: Sends `{"P1":"OFF"}` to external systems
-5. **Visual Confirmation**: LED blinks 3 times to confirm override
-6. **State Persistence**: OFF state is maintained like normal operation
-
-#### Sequence Reset Conditions:
-- Timeout (2 seconds total elapsed)
-- Press too long (> 300ms)
-- Pause too long (> 500ms between presses)
-- System automatically starts fresh sequence
-
-### Visual Feedback
-- **LED OFF**: Channel normal, no issues
-- **LED ON**: Alert active, attention required
-- **LED Blinking (3x)**: Triple-press override confirmation
-- **Startup Blink**: All LEDs blink 3 times to verify functionality
-
-### Channel Mapping
-| Channel | Color | JSON ID | Hardware |
-|---------|-------|---------|----------|
-| Channel 1 | Green | P1 | ESP32S3 Direct |
-| Channel 2 | Orange | P2 | ESP32S3 Direct |
-| Channel 3 | Red | P3 | ESP32S3 Direct |
-| Channel 4 | Blue | P4 | MCP23017 Expander |
-| Channel 5 | White | P5 | MCP23017 Expander |
-
-## 📱 Configuration
-
-### Bluetooth Low Energy (BLE) Setup
-
-1. **Device Discovery**: Look for device named `AndonXXXXXX` (where XXXXXX is part of MAC address)
-2. **Pairing**: Enter PIN `123456` when prompted
-3. **Configuration**: Send press duration value (1000-30000 milliseconds)
-
-### Configuration Examples
-- Send `3000` = 3 second threshold
-- Send `10000` = 10 second threshold
-- Send `5000` = 5 second threshold (default)
-
-**Note**: The press duration setting affects the threshold between short/long presses but does NOT affect triple-press detection, which has fixed timing requirements.
-
-## 📊 System Architecture
-
-```mermaid
-graph TB
-    subgraph "XIAO ESP32S3"
-        MCU[ESP32S3 Microcontroller]
-        BLE[Bluetooth LE]
-        UART[Serial Output]
-        GPIO[Direct GPIO Pins]
-        I2C[I2C Controller]
-        TRIPLE[Triple-Press Logic]
-    end
-    
-    subgraph "MCP23017 Expander"
-        EXP[MCP23017 Chip]
-        PINS[16 GPIO Pins]
-    end
-    
-    subgraph "Channels 1-3 (Direct)"
-        BTN1[Green Button]
-        LED1[Green LED]
-        BTN2[Orange Button] 
-        LED2[Orange LED]
-        BTN3[Red Button]
-        LED3[Red LED]
-    end
-    
-    subgraph "Channels 4-5 (Expanded)"
-        BTN4[Blue Button]
-        LED4[Blue LED]
-        BTN5[White Button]
-        LED5[White LED]
-    end
-    
-    subgraph "External Systems"
-        PHONE[📱 BLE Device]
-        SYSTEM[🖥️ Production System]
-    end
-    
-    MCU --> GPIO
-    MCU --> I2C
-    MCU --> BLE
-    MCU --> UART
-    MCU --> TRIPLE
-    
-    I2C --> EXP
-    EXP --> PINS
-    
-    GPIO --> BTN1
-    GPIO --> LED1
-    GPIO --> BTN2
-    GPIO --> LED2
-    GPIO --> BTN3
-    GPIO --> LED3
-    
-    PINS --> BTN4
-    PINS --> LED4
-    PINS --> BTN5
-    PINS --> LED5
-    
-    BLE <--> PHONE
-    UART --> SYSTEM
-    
-    classDef hardware fill:#e1f5fe
-    classDef software fill:#f3e5f5
-    classDef interface fill:#e8f5e8
-    classDef safety fill:#ffebee
-    
-    class MCU,EXP hardware
-    class BLE,UART,I2C,GPIO software
-    class BTN1,BTN2,BTN3,BTN4,BTN5,LED1,LED2,LED3,LED4,LED5 interface
-    class TRIPLE safety
-```
-
-## 🔄 System Flow
-
-```mermaid
-flowchart TD
-    START([System Startup]) --> INIT[Initialize Hardware]
-    INIT --> BLINK[LED Test - Blink All]
-    BLINK --> BLE_START[Start BLE Advertising]
-    BLE_START --> READY[System Ready]
-    
-    READY --> SCAN[Scan All Buttons]
-    SCAN --> BTN_CHECK{Button Pressed?}
-    
-    BTN_CHECK -->|No| TIMEOUT_CHECK{Triple-Press Timeout?}
-    TIMEOUT_CHECK -->|Yes| RESET_TRIPLE[Reset Triple-Press Counter]
-    TIMEOUT_CHECK -->|No| DELAY[Wait 25ms]
-    RESET_TRIPLE --> DELAY
-    DELAY --> SCAN
-    
-    BTN_CHECK -->|Yes| DEBOUNCE[Debounce 50ms]
-    DEBOUNCE --> TRIPLE_CHECK[Check Triple-Press Sequence]
-    
-    TRIPLE_CHECK --> TRIPLE_VALID{Valid Triple-Press?}
-    TRIPLE_VALID -->|Yes| FORCE_OFF[Force OFF State]
-    FORCE_OFF --> BLINK_CONFIRM[Blink 3x Confirmation]
-    BLINK_CONFIRM --> JSON_TRIPLE[Send JSON: OFF]
-    JSON_TRIPLE --> SCAN
-    
-    TRIPLE_VALID -->|No| MEASURE[Measure Press Duration]
-    MEASURE --> DURATION{Press Duration?}
-    DURATION -->|Short < 5s| SHORT[Turn OFF]
-    DURATION -->|Long > 5s| LONG[Turn ON]
-    
-    SHORT --> UPDATE_LED1[Update LED State]
-    LONG --> UPDATE_LED2[Update LED State]
-    
-    UPDATE_LED1 --> JSON1[Send JSON: OFF]
-    UPDATE_LED2 --> JSON2[Send JSON: ON]
-    
-    JSON1 --> SCAN
-    JSON2 --> SCAN
-    
-    subgraph "BLE Configuration"
-        BLE_CONN[BLE Connected] --> CONFIG[Receive Duration]
-        CONFIG --> VALIDATE[Validate 1000-30000ms]
-        VALIDATE --> STORE[Store in Flash]
-        STORE --> APPLY[Apply to All Buttons]
-    end
-    
-    subgraph "Triple-Press Logic"
-        TP_START[Button Press] --> TP_COUNT[Increment Counter]
-        TP_COUNT --> TP_TIME{Within Timing?}
-        TP_TIME -->|No| TP_RESET[Reset Counter]
-        TP_TIME -->|Yes| TP_CHECK{Counter = 3?}
-        TP_CHECK -->|Yes| TP_TRIGGER[Trigger Override]
-        TP_CHECK -->|No| TP_WAIT[Wait for Next Press]
-    end
-    
-    classDef start fill:#c8e6c9
-    classDef process fill:#bbdefb
-    classDef decision fill:#fff3e0
-    classDef output fill:#f8bbd9
-    classDef safety fill:#ffcdd2
-    
-    class START,READY start
-    class INIT,BLINK,DEBOUNCE,MEASURE process
-    class BTN_CHECK,DURATION,TRIPLE_VALID,TIMEOUT_CHECK decision
-    class SHORT,LONG,JSON1,JSON2,FORCE_OFF output
-    class TRIPLE_CHECK,BLINK_CONFIRM,RESET_TRIPLE,JSON_TRIPLE safety
-```
-
-## 🚨 Emergency Procedures
-
-### Power Failure Recovery
-If power fails while alarms are active:
-
-1. **System Restart**: System boots normally, LEDs start in OFF state
-2. **State Mismatch**: External systems may still show ON state
-3. **Manual Override**: Use triple-press on affected channels:
-   - Press button 3 times quickly (each press < 300ms)
-   - Wait for 3x LED blink confirmation
-   - Verify JSON `{"P1":"OFF"}` is sent to external systems
-
-### Troubleshooting Triple-Press
-If triple-press doesn't work:
-
-- **Too Slow**: Presses taking too long (> 300ms each)
-- **Long Pauses**: More than 500ms between presses
-- **Timeout**: Total sequence taking more than 2 seconds
-- **Interference**: Other button activity disrupting sequence
-
-**Debug Output Examples:**
-```
-Blue Button P4: Triple-press attempt 1/3
-Blue Button P4: Triple-press attempt 2/3
-Blue Button P4: Triple-press detected -> Force OFF
-Blue Button P4: Triple-press reset (timeout)
-```
-
-## 📋 Installation & Setup
-
-### Software Requirements
-- **PlatformIO** (recommended) or **Arduino IDE**
-- **ESP32 Board Package** v2.0.0+
-- **Adafruit MCP23017 Library** v2.0.2+
-
-### PlatformIO Installation
-```ini
-[env:seeed_xiao_esp32s3]
-platform = espressif32@^6.4.0
-board = seeed_xiao_esp32s3
-framework = arduino
-
-lib_deps = 
-    adafruit/Adafruit MCP23017 Arduino Library@^2.0.2
-
-build_flags = 
-    -DCORE_DEBUG_LEVEL=1
-    -DBOARD_HAS_PSRAM
-    -DCONFIG_BT_ENABLED=1
-    -DCONFIG_BLUEDROID_ENABLED=1
-
-board_build.partitions = huge_app.csv
-```
-
-### Upload Process
-1. Connect XIAO ESP32S3 via USB-C
-2. Select correct board and port
-3. Upload firmware
-4. Open serial monitor (115200 baud) to verify operation
-
-## 📡 Integration
-
-### JSON Output Format
-The system outputs JSON messages via serial interface (GPIO43/44):
-
-```json
-{"P1":"ON"}    // Channel 1 (Green) - Alarm Active
-{"P2":"OFF"}   // Channel 2 (Orange) - Problem Solved  
-{"P3":"ON"}    // Channel 3 (Red) - Alarm Active
-{"P4":"OFF"}   // Channel 4 (Blue) - Problem Solved
-{"P5":"ON"}    // Channel 5 (White) - Alarm Active
-```
-
-**Note**: Triple-press override also sends `{"P1":"OFF"}` format, indistinguishable from normal OFF commands for seamless integration.
-
-### Integration Examples
-
-#### Python Integration with Triple-Press Handling
-```python
-import serial
-import json
-import time
-
-ser = serial.Serial('/dev/ttyUSB0', 115200)
-channel_states = {}
-
-while True:
-    line = ser.readline().decode('utf-8').strip()
-    try:
-        data = json.loads(line)
-        channel = list(data.keys())[0]
-        status = data[channel]
-        
-        # Check for state changes
-        if channel in channel_states:
-            if channel_states[channel] != status:
-                print(f"Channel {channel} changed: {channel_states[channel]} -> {status}")
-                if status == "OFF":
-                    print(f"  Could be normal OFF or triple-press override")
-        
-        channel_states[channel] = status
-        print(f"Channel {channel}: {status} at {time.strftime('%H:%M:%S')}")
-        
-    except json.JSONDecodeError:
-        pass
-```
-
-#### Node.js Integration
-```javascript
-const SerialPort = require('serialport');
-const port = new SerialPort('/dev/ttyUSB0', { baudRate: 115200 });
-
-let channelStates = {};
-
-port.on('data', (data) => {
-    try {
-        const json = JSON.parse(data.toString());
-        const channel = Object.keys(json)[0];
-        const status = json[channel];
-        
-        console.log(`Channel ${channel}: ${status}`);
-        
-        // Log state changes
-        if (channelStates[channel] && channelStates[channel] !== status) {
-            console.log(`State change detected: ${channel} ${channelStates[channel]} -> ${status}`);
-        }
-        
-        channelStates[channel] = status;
-        
-    } catch (e) {
-        // Invalid JSON, ignore
-    }
-});
-```
-
-## 📊 Performance Specifications
-
-- **Response Time**: < 50ms button debounce
-- **Triple-Press Detection**: < 5ms after sequence completion
-- **I2C Speed**: 100kHz (standard mode)
-- **Polling Rate**: 40Hz (25ms intervals)
-- **Power Consumption**: ~80mA @ 3.3V (all LEDs on)
-- **Communication**: 115200 baud UART
-- **BLE Range**: ~10m (depending on environment)
-
-### Triple-Press Timing Specifications
-- **Individual Press**: < 300ms maximum duration
-- **Inter-Press Pause**: < 500ms maximum gap
-- **Total Sequence**: < 2000ms maximum time
-- **Confirmation Blink**: 3x @ 150ms on/off intervals
-- **Detection Accuracy**: > 99.9% with proper timing
-
-## 🔧 Advanced Configuration
-
-### Customizing Triple-Press Parameters
-The following parameters can be modified in the source code:
-
-```cpp
-#define TRIPLE_PRESS_MAX_DURATION 300      // Max duration per press (ms)
-#define TRIPLE_PRESS_MAX_PAUSE 500         // Max pause between presses (ms)
-#define TRIPLE_PRESS_TOTAL_TIMEOUT 2000    // Total timeout for sequence (ms)
-#define TRIPLE_PRESS_BLINK_INTERVAL 150    // Blink interval for confirmation (ms)
-```
-
-### Debug Output Levels
-Enable different debug levels to monitor triple-press functionality:
-
-```cpp
-// In Serial Monitor you'll see:
-"Blue Button P4: Triple-press attempt 1/3"
-"Blue Button P4: Triple-press attempt 2/3" 
-"Blue Button P4: Triple-press detected -> Force OFF"
-"Blue Button P4: Triple-press reset (timeout/too long)"
-```
-
-## 📄 License
-
-**Copyright © 2025 Christian Zeh. All rights reserved.**
-
-**PROPRIETARY AND CONFIDENTIAL**
-
-This software is the proprietary information of Christian Zeh.
-Use, disclosure, reproduction, or distribution of this software, in whole
-or in part, is strictly prohibited without the prior written consent of
-the copyright owner.
-
-This software is provided "AS IS" without warranty of any kind, express
-or implied, including but not limited to the warranties of merchantability,
-fitness for a particular purpose, and non-infringement. In no event shall
-the copyright owner be liable for any claim, damages, or other liability,
-whether in an action of contract, tort, or otherwise, arising from, out of,
-or in connection with this software or the use or other dealings in this software.
-
-Unauthorized copying, modification, distribution, or use of this software
-is a violation of applicable laws and may result in severe civil and
-criminal penalties.
-
-For licensing inquiries, contact: thetechbrainhub@gmail.com
+The MeshWave Pager is the mobile companion to NGIS PTE LTD's professional **Andon Mesh Vision** platform. It empowers mobile workers—forklift operators, logistics personnel, maintenance technicians—to receive targeted notifications wherever they are in the facility. Built on the Seeed Studio XIAO ESP32S3 with high-contrast OLED display and intuitive rotary encoder, the MeshWave Pager delivers a robust, battery-powered solution for mission-critical factory communication.
 
 ---
 
-**Industrial IoT Solution by Christian Zeh**
+## ⚖️ License & Copyright Notice
+
+```
+PROPRIETARY SOFTWARE - ALL RIGHTS RESERVED
+
+Copyright © 2024-2025 NGIS PTE LTD
+Author: Christian Zeh (info@ng-is.com)
+
+NOTICE: This software is proprietary and confidential.
+Unauthorized use, reproduction, or distribution is strictly prohibited.
+All rights reserved by NGIS PTE LTD.
+
+For licensing inquiries, contact: info@ng-is.com
+```
+
+**This project is licensed under a proprietary license. See the LICENSE file for complete terms.**
+
+---
+
+## 🎯 The Problem and the Solution
+
+Modern manufacturing facilities generate constant streams of events: material requests, maintenance calls, quality issues, safety alerts. The Andon Mesh Vision system captures these events centrally and orchestrates their resolution. But how do you reach the forklift operator in the warehouse? The technician in Maintenance Workshop B? How do you ensure they get the message before they reach the next station?
+
+The **MeshWave Pager** answers this challenge. It is a wearable, battery-powered pager that receives targeted notifications directly from the central Andon Mesh Vision platform. When, for example, a production worker at Assembly Station 3 initiates a material request, the Andon Mesh Vision system can instantly page the assigned forklift operator. That operator receives an unmistakable acoustic alert through the characteristic "Wup-Wup" alarm pattern, sees the specific request on the display, and has the complete history of all incoming notifications available—timestamped, searchable, and ready for audit trails.
+
+The result: faster response times, eliminated missed requests, better traceability, and operators who stay aware of production needs without being tethered to a fixed workstation.
+
+### Core Capabilities
+
+The MeshWave Pager manages up to 50 messages in persistent flash memory, so the communication history survives power outages and battery changes. The rotary encoder uses an optimized Grey Code state machine for precise, debounce-free input detection. Users navigate messages with a simple twist of the dial, delete individual messages, or clear the entire queue—all accomplishable with one hand without taking eyes off the work.
+
+The alarm system employs a carefully tuned "Wup-Wup" pattern across four phases: 200ms ON (first "wup"), 150ms OFF (short pause), 200ms ON (second "wup"), then 400ms OFF (breath pause). This cycle repeats for the configured duration. Crucially, the siren triggers only for new incoming messages, not on system startup, preventing unnecessary noise and confusion. A single button press temporarily mutes the siren when temporary silence is needed in high-noise environments.
+
+The display automatically scales message text across three font sizes to accommodate everything from single-word alerts to detailed multi-line status updates. After 60 seconds of inactivity, a screensaver activates to protect display lifespan. Any encoder rotation or button press instantly awakens the display. The entire interface is designed around one-handed operation in a busy factory environment—no need for menus or complicated navigation.
+
+---
+
+## 🏗️ System Architecture
+
+The MeshWave Pager follows a modular software architecture where each hardware component and function has its own dedicated C++ module. This separation of concerns creates a system that is highly maintainable, testable, and extensible for future enhancements.
+
+```mermaid
+graph TB
+    A["main.cpp<br/>(Core Event Loop)"] --> B["config.cpp<br/>(NVS Persistence)"]
+    A --> C["display.cpp<br/>(OLED Rendering)"]
+    A --> D["encoder.cpp<br/>(Input Handling)"]
+    A --> E["serial.cpp<br/>(UART & JSON)"]
+    A --> F["buzzer.cpp<br/>(Audio Feedback)"]
+    A --> G["messages.cpp<br/>(Message Queue)"]
+    A --> H["modal.cpp<br/>(UI Dialogs)"]
+    A --> I["handlers.cpp<br/>(Config Commands)"]
+    
+    E --> I
+    I --> H
+    C --> H
+    B --> A
+    
+    style A fill:#ff6b6b,color:#fff
+    style B fill:#4ecdc4,color:#fff
+    style C fill:#45b7d1,color:#fff
+    style D fill:#96ceb4,color:#000
+    style E fill:#ffeaa7,color:#000
+    style F fill:#dfe6e9,color:#000
+    style G fill:#a29bfe,color:#fff
+    style H fill:#fd79a8,color:#fff
+    style I fill:#fdcb6e,color:#000
+```
+
+### Module Responsibilities in Detail
+
+**main.cpp** serves as the orchestration hub, running the core initialization sequence and the main event loop. It initializes all hardware components in the correct order—display first for visual feedback, then buzzer, I2C bus for the expander, encoder, and finally the serial interface. The main loop continuously checks for buzzer alarms that need timing updates, encoder input from the user, and incoming serial data from the Andon Mesh Vision gateway. Each event is delegated to the appropriate handler module, and the display refresh cycle is maintained at a responsive rate.
+
+**config.cpp** manages persistent configuration storage using the ESP32's NVS (Non-Volatile Storage) system, which survives power cycles. It maintains a configuration structure containing the buzzer duration (configurable from 100 to 20000ms), display contrast level (0-255), screensaver timeout (5-600 seconds), and the authentication "magic word" string (2-7 characters). On system startup, configuration is loaded from flash with sensible factory defaults. Any configuration command received via OTA immediately updates this in-memory structure and persists it back to flash, ensuring settings survive unexpected power loss.
+
+**display.cpp** handles all OLED rendering, from the welcome screen through message display with intelligent font auto-scaling, screensaver management, confirmation dialogs, and integration with the modal system. When displaying a message, it counts how many lines would be needed with the largest font; if more than 3 lines are needed, it drops to the medium font; if more than 5 lines, it uses the smallest font. This ensures maximum readability while minimizing scrolling. The screensaver monitors inactivity time and powers down the display after 60 seconds to extend OLED lifespan—a significant benefit for battery-powered operation.
+
+**encoder.cpp** implements the complete input handling system including a sophisticated Grey Code state machine for rotation detection (immune to contact bounce), click counting with timeout logic to distinguish between single-click, double-click, and long-press gestures. In confirmation dialogs, encoder rotation selects between Yes and No options. Every encoder action updates the global activity timestamp to prevent the screensaver from activating during active user interaction.
+
+**serial.cpp** provides the communication layer, reading from both UART1 (SerialExt on GPIO 43/44) and USB debug Serial, buffering incoming characters, and triggering message processing when a newline or closing brace is detected. It implements sophisticated debug message filtering to ignore ESP32 system output (common during development and operation). It distinguishes between configuration commands (which bypass authentication to allow system setup) and regular messages (which require the magic word prefix). It handles timeout-based message completion, so if a message arrives fragmented across multiple UART packets, they are assembled and processed as one unit.
+
+**buzzer.cpp** manages the alarm system with precise timing for the characteristic "Wup-Wup" pattern. Rather than simple on/off toggling, it implements a four-phase timing sequence: 200ms ON (first beep), 150ms OFF (short silence), 200ms ON (second beep), 400ms OFF (long silence for breath). This cycle repeats for a duration specified in the configuration. The buzzer can be temporarily muted with a single button press, which is crucial for factory environments where workers sometimes need temporary silence without losing awareness that an alert is still pending.
+
+**messages.cpp** maintains the message queue array and handles all message lifecycle operations: adding new messages (with automatic oldest-message eviction when the 50-message buffer fills), retrieving messages by index, deleting individual messages, and clearing all messages at once. All operations immediately persist to flash via the Preferences system, ensuring robustness against power loss—a critical requirement for a battery-powered device.
+
+**modal.cpp** provides a reusable modal dialog system with automatic fade-in/fade-out animations, auto-closing timers, and a rotating spinner animation to indicate ongoing activity. The modal system is used for all OTA configuration feedback, allowing users to see immediate visual confirmation of parameter changes with professional polish even in an industrial setting.
+
+**handlers.cpp** contains the JSON command processing logic. It deserializes incoming JSON, validates command structure, executes SET operations (updating a single configuration parameter with range validation), GET operations (retrieving a single parameter), or STATUS operations (dumping all current configuration). It provides helpful error messages via modal dialogs when validation fails, ensuring safe and predictable configuration changes.
+
+---
+
+## 📡 Integration with Andon Mesh Vision
+
+The MeshWave Pager is designed as a **direct UART connection** to the Andon Mesh Vision platform. A secondary controller or gateway at the central facility reads events from the Andon Mesh Vision database (when a production worker triggers a material request, a quality issue is detected, or time thresholds are exceeded) and transmits these as structured messages to the pager's UART1 interface.
+
+The typical data flow works like this: A production worker at Assembly Station 3 presses the Material Request button on the Andon Mesh Vision panel. The central system recognizes this event, identifies the assigned forklift operator (based on shift assignment, current location, or default routing rules), and transmits a message to that operator's pager containing both the request details and the material SKU or location code. The pager's unique magic word (e.g., "MW01") acts as a simple addressing mechanism—multiple pagers can share the same communication channel, and each responds only to messages prefixed with its assigned magic word.
+
+```mermaid
+sequenceDiagram
+    participant Worker at Station
+    participant Andon Mesh Vision
+    participant Gateway/Controller
+    participant MeshWave Pager
+    
+    Worker at Station->>Andon Mesh Vision: Triggers Material Request
+    Andon Mesh Vision->>Gateway/Controller: Event: Material needed, assigned to Operator#7
+    Gateway/Controller->>MeshWave Pager: MW01Material: 500x TypeA from Bin 34
+    MeshWave Pager->>MeshWave Pager: Receives message, plays Wup-Wup
+    MeshWave Pager-->>Operator: Alert! Check Display
+    Operator->>MeshWave Pager: Views message via rotary encoder
+    Operator->>Andon Mesh Vision: Acknowledges via separate channel
+```
+
+This architecture provides several advantages. First, the pager can be assigned a unique magic word when paired with the Andon system, enabling one-to-one targeting of specific workers or roles. Second, the message format is completely flexible—you can include SKU codes, location references, priority levels, or any other metadata your Andon Mesh Vision system generates. Third, the UART connection is simple and can be implemented on any gateway that runs your Andon software; no special hardware or protocols are required beyond standard serial communication.
+
+---
+
+## 🔧 Hardware Setup
+
+The physical system integrates several carefully selected components. At the center is the **XIAO ESP32S3 microcontroller**, a thumb-sized powerhouse featuring a dual-core ESP32-S3R8 processor running at 240MHz with 8MB of PSRAM and 8MB of flash storage. This provides ample computing power and memory for message storage, state machines, and future AI/ML features.
+
+The **SSD1309 OLED display** (128x64 pixels, 2.42 inches) provides a clear, high-contrast viewing surface visible in bright factory lighting. The display connects via I2C on GPIO pins 1 and 2, allowing software-based I2C communication without blocking the main processor.
+
+The **KY-040 rotary encoder** connects through an **MCP23017 I2C expander** at address 0x20. The encoder pins map as follows: CLK to MCP23017 pin A2, DT to pin A1, and SW to pin A3. This I2C-based approach allows the main processor to read encoder state without dedicated GPIO pins, freeing up pins for future expansion.
+
+The **piezo buzzer** on GPIO 3 provides direct acoustic feedback. The ESP32S3 GPIO can drive it directly without additional circuitry, though a transistor can be added if higher volume is needed. The drive capability is set to GPIO_DRIVE_CAP_3 for maximum output.
+
+Communication with the Andon Mesh Vision gateway uses **UART1** on GPIO pins 43 (RX) and 44 (TX), configured for 115200 baud with 8 data bits, no parity, and 1 stop bit. This is the primary message input channel from the central system.
+
+Power comes either from the **USB-C port** (5V, suitable for desktop testing) or from an **18650 Li-Ion battery** (3.7V nominal) connected to the BAT+ and BAT- pads on the board's underside. The XIAO ESP32S3 includes an onboard charging circuit, so when powered via USB while the battery is connected, the battery charges automatically. A red charging indicator LED provides visual feedback: solid red during charge, off when complete, and blinking red during active charging.
+
+The entire assembly has a total power consumption of approximately 40-50mA when active with the display on, and can drop to under 100µA in deep sleep mode—allowing several days of operation on a single 18650 charge with typical alert frequency of 10-20 messages per day.
+
+---
+
+## 🔐 OTA Configuration System
+
+The Over-The-Air (OTA) configuration system is one of the most powerful features of the MeshWave Pager, because it allows you to deploy configuration changes instantly without any physical connection to the device. All configuration happens through simple JSON commands sent via the same UART interface that carries alert messages.
+
+### Configuration Command Format
+
+All configuration commands arrive as JSON objects on the UART1 line, terminated with a newline or closing brace. There are three command types:
+
+**SET Commands** allow you to change a configuration parameter. The format is:
+
+```json
+{"CMD":"SET","KEY":"buzzer_duration","VALUE":8000}
+```
+
+This sets the buzzer alarm duration to 8000 milliseconds (8 seconds). The system immediately validates the new value against configured range constraints. If valid, it updates the parameter, saves it to NVS flash, and displays a confirmation modal on the pager screen. If invalid (outside the allowed range), an error modal appears showing the valid range.
+
+**GET Commands** retrieve the current value of a parameter:
+
+```json
+{"CMD":"GET","KEY":"display_contrast"}
+```
+
+The pager responds by displaying a modal showing the current value (for example, "128"), allowing the operator or technician to verify settings without needing to read console output.
+
+**STATUS Commands** dump all current configuration:
+
+```json
+{"CMD":"STATUS"}
+```
+
+The pager displays a comprehensive modal showing all current settings, and also prints them to the serial console for logging. This is useful during commissioning and troubleshooting.
+
+### Configurable Parameters
+
+**buzzer_duration** (100-20000 milliseconds): How long the "Wup-Wup" pattern repeats when an alert arrives. Default 5000ms. Use longer values for very noisy environments, shorter for quiet offices.
+
+**display_contrast** (0-255): Controls the OLED brightness. Default 128 (approximately 50%). Higher values are brighter but consume slightly more power. Lower values are dimmer and save battery in low-light conditions.
+
+**screensaver_timeout** (5000-600000 milliseconds): How long the pager waits without any user interaction before turning off the display. Default 60000ms (60 seconds). In high-vibration environments or dusty conditions, you might increase this to keep the display on longer.
+
+**magic_word** (2-7 characters): The authentication prefix that incoming messages must have to be accepted and trigger an alarm. Default "MW01". Each pager should have a unique magic word—for example, a forklift operator might use "FLT01", a maintenance technician "MAINT02", etc. This allows the Andon Mesh Vision system to target specific workers or roles.
+
+### Configuration Workflow Example
+
+A typical configuration session might look like this during device commissioning. First, the technician sends a STATUS command to see the factory defaults:
+
+```json
+{"CMD":"STATUS"}
+```
+
+The pager displays a modal with all settings. The technician observes that the default magic word is "MW01" but this pager is assigned to a forklift operator and should use "FLT03". They send:
+
+```json
+{"CMD":"SET","KEY":"magic_word","VALUE":"FLT03"}
+```
+
+The pager validates that "FLT03" is 5 characters (within the 2-7 range), updates the setting, persists it to flash, and displays a confirmation modal. From this point forward, only messages starting with "FLT03" will be accepted by this pager.
+
+Next, the technician notes that the factory floor is very noisy, so the 5-second default buzzer duration might not be enough. They increase it:
+
+```json
+{"CMD":"SET","KEY":"buzzer_duration","VALUE":10000}
+```
+
+Again, the pager confirms the change. Now when an alert arrives, the "Wup-Wup" pattern will continue for 10 seconds, making it harder to miss in the noisy environment.
+
+All these changes are persistent. Even if the pager loses power tomorrow, these settings remain when it powers back on. This persistence is critical because you don't want to reconfigure every pager after a power loss.
+
+### Why No Magic Word for Config Commands?
+
+An observant reader might wonder: if messages require a magic word prefix, why don't config commands? The answer is security through obscurity is not real security, but practicality: configuration commands are rare and controlled (typically issued only by technicians or supervisors during commissioning), whereas messages arrive constantly. Making config commands require a magic word would add complexity without meaningful security benefit in a factory environment where the serial link is typically point-to-point between controlled systems. The JSON command format itself acts as a filtering mechanism—random noise is extremely unlikely to parse as valid JSON. In high-security environments, you could certainly add additional authentication layers by modifying the handlers.cpp file.
+
+### Serial Protocol Details
+
+Messages arrive on UART1 at 115200 baud. The buffer accumulates incoming characters until a newline (\n) or closing brace (}) is detected. Once complete, the message is processed. If the message contains a "{" character, it is treated as JSON and passed to the JSON deserializer; otherwise, it is treated as a text message and checked for the magic word prefix.
+
+Debug output from the ESP32 system or from connected devices is automatically filtered. Any line starting with "[", "E", "W", "I", or containing certain keywords like "esp32", "file:", or "Wire.cpp" is silently dropped. This prevents debug noise from corrupting the message stream.
+
+If a message arrives incomplete (e.g., the JSON is cut off mid-transmission), the system waits up to 5 seconds for the rest. If the timeout elapses without completion, the partial message is discarded and an error is logged. This handles slow or unreliable serial links gracefully.
+
+### Integration with Andon Mesh Vision
+
+From the Andon Mesh Vision side, the gateway or controller software that interfaces with MeshWave pagers simply needs to:
+
+1. **Identify the target pager's magic word** from the pager assignment database
+2. **Format the alert message** with the magic word prefix
+3. **Transmit to the pager's UART1** at 115200 baud
+
+For example, if the Andon system determines that a material request should go to the forklift operator with magic word "FLT03", and the request is for 200 units of SKU "ABC-123" from Bin 45, the gateway might send:
+
+```
+FLT03Material Request: 200x ABC-123 from Bin 45
+```
+
+The pager receives this, sees the "FLT03" prefix, accepts the message, triggers the alarm, and stores "Material Request: 200x ABC-123 from Bin 45" for display.
+
+---
+
+## 📋 State Machine & User Interaction
+
+The pager operates across several distinct states, each with specific input handling and display rendering behavior.
+
+```mermaid
+stateDiagram-v2
+    [*] --> IDLE
+    
+    IDLE --> WELCOME: Boot or all messages deleted
+    IDLE --> MESSAGE_VIEW: Message received
+    
+    WELCOME --> MESSAGE_VIEW: User navigates
+    WELCOME --> SCREENSAVER: 60s inactivity
+    
+    MESSAGE_VIEW --> DELETE_CONFIRM: Double click
+    MESSAGE_VIEW --> CLEAR_CONFIRM: Long press 3s
+    MESSAGE_VIEW --> MUTED: Single click
+    MESSAGE_VIEW --> SCREENSAVER: 60s inactivity
+    
+    MUTED --> MESSAGE_VIEW: Encoder activity
+    
+    DELETE_CONFIRM --> MESSAGE_VIEW: No selected or delete done
+    CLEAR_CONFIRM --> WELCOME: Yes selected (all cleared)
+    CLEAR_CONFIRM --> MESSAGE_VIEW: No selected
+    
+    SCREENSAVER --> MESSAGE_VIEW: Encoder or button activity
+    SCREENSAVER --> MESSAGE_VIEW: New message arrives
+```
+
+**IDLE/WELCOME State**: When the pager boots or all messages are cleared, it displays a professional welcome screen with the Andon Mesh Vision branding and NGIS attribution. Any encoder rotation or button press immediately shows the first message (if any exist) or stays in welcome mode (if no messages).
+
+**MESSAGE_VIEW State**: The main operational state. The display shows the current message with auto-scaled font, the page counter [X/Y] in the top left, the magic word in the top right, and navigation hints in the footer. Encoder rotation moves to the next or previous message (wrapping around). A single click mutes the buzzer if an alarm is active. A double click initiates delete confirmation. A long press (3 seconds) initiates clear-all confirmation. After 60 seconds with no user input, the screensaver activates.
+
+**MUTED State**: When the user presses the button during an alarm, the buzzer goes silent but the alarm state persists. The display can show a "muted" indicator if desired. Any encoder movement returns to normal alarm state with sound.
+
+**DELETE_CONFIRM State**: A confirmation dialog appears asking "Delete this message?" The user can rotate the encoder to select No (default) or Yes. Pressing the button confirms the selection. If Yes is selected, the current message is deleted from storage, and navigation returns to the message view.
+
+**CLEAR_CONFIRM State**: Similar to delete, but asks "Delete all messages?" If Yes is selected, all messages are cleared and the welcome screen appears.
+
+**SCREENSAVER State**: After 60 seconds without user action, the display powers off (set to power-save mode) to extend OLED lifespan. Any encoder rotation or button press immediately powers the display back on and returns to message view. An incoming message also wakes the display.
+
+---
+
+## 🔌 Hardware Requirements
+
+**Main Controller**: Seeed Studio XIAO ESP32S3 with integrated USB-C, built-in Li-Ion charger, dual-core Xtensa processor at 240MHz, 8MB PSRAM, 8MB flash. Available form: bare PCB, or with pre-soldered headers.
+
+**Display**: SSD1309 OLED 128x64 pixels (2.42 inch diagonal), I2C interface, typical power consumption 20-40mA when on.
+
+**Input**: KY-040 rotary encoder module with push button, connected via MCP23017 I2C GPIO expander (Adafruit MCP23017 Arduino Library compatible).
+
+**Audio**: Piezo buzzer rated for 5V operation, typical current draw 20-30mA at peak. Can be direct-driven from ESP32S3 GPIO 3.
+
+**Communication**: UART1 connection on GPIO 43 (RX) and 44 (TX) @ 115200 baud, 3.3V logic level. Can connect to any UART gateway or level-shifter for RS232.
+
+**Power**: USB-C for 5V input and charging, or 18650 Li-Ion (3.7V nominal, ~2600-3500 mAh typical). Device draws ~40-50mA when active, ~1mA in light sleep, ~0.1mA in deep sleep.
+
+---
+
+## 📦 Installation & Getting Started
+
+### Prerequisites
+
+- Arduino IDE 2.0+ with ESP32 board package (v2.0.14 or later)
+- PlatformIO (optional, but recommended)
+- USB-C cable for programming
+- 18650 Li-Ion battery and charger (optional, for portable use)
+
+### Flashing the Firmware
+
+If using **Arduino IDE**:
+
+1. Install ESP32 board support: Tools → Boards Manager → search "esp32" → install "esp32 by Espressif Systems"
+2. Select board: Tools → Board → ESP32 → "XIAO_ESP32S3"
+3. Install required libraries: Sketch → Include Library → Manage Libraries
+   - "Adafruit MCP23017 Arduino Library" by Adafruit
+   - "ArduinoJson" by Benoit Blanchon
+   - "U8g2" by Oliver Kraus
+4. Clone/download this repository
+5. Open main.cpp in Arduino IDE
+6. Connect pager via USB-C
+7. Press Boot button, then press Reset button (or use auto-reset if your USB cable supports it)
+8. Click Upload
+
+If using **PlatformIO**:
+
+1. Install PlatformIO extension in VS Code
+2. Open this folder as a PlatformIO project
+3. Press Ctrl+Alt+U to upload
+
+The pager will boot, display "Initializing..." for 2 seconds, then show the welcome screen.
+
+### Initial Configuration
+
+Once booted, send a STATUS command to see the current configuration:
+
+```json
+{"CMD":"STATUS"}
+```
+
+Typically, you'll want to set the magic word to something unique for this operator or device:
+
+```json
+{"CMD":"SET","KEY":"magic_word","VALUE":"FLT01"}
+```
+
+Adjust buzzer duration if needed:
+
+```json
+{"CMD":"SET","KEY":"buzzer_duration","VALUE":8000}
+```
+
+---
+
+## 📖 Usage Guide
+
+**Viewing Messages**: Use the rotary encoder to rotate left/right to navigate between messages. Messages wrap around (after the last message, you cycle back to the first).
+
+**Muting Alert**: If an alert is currently sounding, press the encoder button once to mute it. The alarm continues in the background, but the buzzer is silent. Rotate the encoder to unmute.
+
+**Deleting a Message**: Double-click the encoder button. A confirmation dialog appears. Rotate to select "Yes" or "No", then click to confirm.
+
+**Clearing All Messages**: Press and hold the encoder button for 3 seconds. A confirmation dialog appears. Rotate to select, then click.
+
+**Checking Message History**: Simply rotate the encoder to browse all stored messages. Each message shows its position in the queue ([X/Y] in the top left corner).
+
+**Configuration**: Send JSON commands via the serial port connected to the Andon Mesh Vision gateway (see OTA Configuration System section above).
+
+---
+
+## 🚀 Development & Extension
+
+The modular architecture makes it straightforward to extend the pager with new features. Some potential enhancements:
+
+- **Acknowledged Status**: Add an ACK button that sends a confirmation back to the Andon Mesh Vision system
+- **Priority Levels**: Parse message priority from JSON and display with color or different alarm pattern
+- **GPS/Bluetooth Tracking**: Integrate location services to track operator movements
+- **Local Wi-Fi Config**: Add AP mode to allow configuration via web interface instead of serial commands
+- **Rotating Modes**: Switch between different alarm patterns via configuration
+
+Each of these would require changes primarily in one or two modules, minimizing the risk of introducing bugs elsewhere.
+
+---
+
+## 📞 Support & Contact
+
+For questions, feature requests, or integration support with Andon Mesh Vision, contact:
+
+**NGIS PTE LTD**  
+Author: Christian Zeh  
+Email: info@ng-is.com
+
+---
+
+## License Summary
+
+This project is **proprietary software** owned by NGIS PTE LTD. Unauthorized use, reproduction, or distribution is strictly prohibited. All rights reserved. See the LICENSE file for the complete legal terms.
+
+---
+
+**Built with ❤️ by NGIS PTE LTD for the future of smart manufacturing.**

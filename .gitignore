@@ -1,8 +1,68 @@
-.DS_Store
-.vscode/
+# Build artifacts
 .pio/
-include/
-lib/
-test/
+.vscode/
+.idea/
+*.o
+*.a
+*.so
+*.so.*
+*.exe
+*.out
+*.app
+*.elf
+*.bin
+*.hex
+
+# Python compiled files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# IDEs
+.vscode/
+.idea/
+*.code-workspace
+
+# PlatformIO
+.pio
+.pio/build/
+.pio/libdeps/
+env/
+venv/
+
+# Arduino IDE
+build/
+*.hex
+*.elf
+
+# OS specific
+.DS_Store
+Thumbs.db
+.gitkeep
+
+# Temporary files
 *.tmp
+*.swp
+*.swo
+*~
+.#*
+
+# Documentation build
+docs/_build/
+docs/.doctrees/
+
+# Node modules (if using web tools)
+node_modules/
+
+# Dependencies (if using external tools)
+vendor/
+packages/
+
+# User specific
+local.properties
+private_config.json
+
+# Backup files
 *.bak
+*.backup
+*.orig
